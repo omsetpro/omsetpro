@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { AuthButton } from "@/components/auth/auth-button";
+import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
 import { omsetProContract } from "@/lib/web3/contract";
 
@@ -157,12 +158,7 @@ export default function Home() {
         </section>
       </main>
 
-      <footer className="site-footer">
-        <div className="site-shell">
-          <span>OmsetPro</span>
-          <span>Physical item lending with native USDC security deposits on Arc Mainnet.</span>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }
