@@ -44,7 +44,9 @@ const parsedPublicEnv = publicEnvSchema.safeParse({
     process.env.NEXT_PUBLIC_OMSETPRO_CONTRACT_ADDRESS,
 
   NEXT_PUBLIC_OMSETPRO_QMS_CONTRACT_ADDRESS:
-    process.env.NEXT_PUBLIC_OMSETPRO_QMS_CONTRACT_ADDRESS,
+    process.env.NEXT_PUBLIC_OMSETPRO_QMS_CONTRACT_ADDRESS ||
+    // OmsetPro deployed on QMS Testnet (chain 19480), 2026-12-31.
+    "0xed335ed7c7e02545155d1491a2cf5814ceb93fc1",
 });
 
 if (!parsedPublicEnv.success) {
