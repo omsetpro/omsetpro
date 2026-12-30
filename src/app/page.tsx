@@ -95,7 +95,7 @@ export default function Home() {
               </div>
               <div>
                 <span>Network</span>
-                <strong>Arc Mainnet</strong>
+                <strong>Arc Mainnet · QMS Testnet</strong>
               </div>
               <div>
                 <span>Protocol fee</span>
@@ -143,8 +143,10 @@ export default function Home() {
             <h2 id="proof-title">Built for accountable transactions.</h2>
           </div>
           <p>
-            OmsetPro runs on Arc Mainnet. Review the deployed contract, track
-            transactions, and verify the agreement lifecycle directly.
+            OmsetPro runs on Arc Mainnet and is expanding to QMS Testnet, the
+            post-quantum Layer-1, so long-lived lending records stay verifiable
+            for years. Review the deployed contract, track transactions, and
+            verify the agreement lifecycle directly.
           </p>
           <a
             className="button button-secondary"

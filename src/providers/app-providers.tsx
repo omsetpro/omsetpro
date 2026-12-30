@@ -7,6 +7,7 @@ import { useState, type ReactNode } from "react";
 import { Toaster } from "sonner";
 import { publicEnv } from "@/config/env";
 import { arcMainnet } from "@/config/arc-mainnet";
+import { qmsTestnet } from "@/config/qms-testnet";
 import { wagmiConfig } from "@/config/wagmi";
 import { circleViemMainnetChains } from "@/features/bridge/circle-bridge";
 
@@ -33,7 +34,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
             createOnLogin: "users-without-wallets",
           },
         },
-        supportedChains: circleViemMainnetChains,
+        supportedChains: [...circleViemMainnetChains, qmsTestnet],
         defaultChain: arcMainnet,
         appearance: {
           theme: "#0a0701",
