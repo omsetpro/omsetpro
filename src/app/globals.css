@@ -179,6 +179,31 @@ button {
   color: var(--ink);
 }
 
+.network-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+
+.network-selector select {
+  min-height: 38px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+}
+
+@media (max-width: 720px) {
+  .network-selector-label {
+    display: none;
+  }
+}
+
 .header-actions,
 .hero-actions {
   display: flex;

@@ -9,13 +9,16 @@ import {
   TimerReset,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { formatEther, parseEther } from "viem";
+import { parseUnits } from "viem";
 import { TransactionStatus } from "@/components/ui/transaction-status";
 import {
   type ClaimAction,
   useAgreementClaimActions,
 } from "@/features/agreements/use-agreement-claim-actions";
 import { isSafeExternalUri, type OnchainAgreement } from "@/lib/web3/agreement";
+import type { OmsetProNetwork } from "@/lib/web3/contract";
+import { formatNativeAmount } from "@/lib/web3/format";
+import { useOmsetProNetwork } from "@/providers/network-provider";
 
 const ACTION_CONFIG = {
   damage: {
@@ -70,15 +73,18 @@ function ChainTime({ seconds }: { seconds: bigint }) {
   );
 }
 
-function exactMon(value: bigint): string {
-  return `${formatEther(value)} USDC (${value.toString()} wei)`;
+function exactMon(value: bigint, network: OmsetProNetwork): string {
+  return `${formatNativeAmount(value, network)} (${value.toString()} wei)`;
 }
 
-function parseMonInput(value: string): bigint | undefined {
+function parseMonInput(
+  value: string,
+  network: OmsetProNetwork,
+): bigint | undefined {
   const normalized = value.trim();
   if (!normalized) return undefined;
   try {
-    return parseEther(normalized);
+    return parseUnits(normalized, network.decimals);
   } catch {
     return undefined;
   }
@@ -87,19 +93,21 @@ function parseMonInput(value: string): bigint | undefined {
 function PayoutPreview({
   ownerAward,
   borrowerRefund,
+  network,
 }: {
   ownerAward: bigint;
   borrowerRefund: bigint;
+  network: OmsetProNetwork;
 }) {
   return (
     <dl className="claim-payout-preview">
       <div>
         <dt>Owner receives</dt>
-        <dd>{exactMon(ownerAward)}</dd>
+        <dd>{exactMon(ownerAward, network)}</dd>
       </div>
       <div>
         <dt>Borrower receives</dt>
-        <dd>{exactMon(borrowerRefund)}</dd>
+        <dd>{exactMon(borrowerRefund, network)}</dd>
       </div>
     </dl>
   );
@@ -113,6 +121,7 @@ export function AgreementClaimActions({
   onAgreementChanged: () => Promise<void>;
 }) {
   const lifecycle = useAgreementClaimActions({ agreement, onAgreementChanged });
+  const { network } = useOmsetProNetwork();
   const [claimAmount, setClaimAmount] = useState("");
   const [evidenceUri, setEvidenceUri] = useState("");
   const [amountError, setAmountError] = useState<string>();
@@ -125,11 +134,11 @@ export function AgreementClaimActions({
     : primaryAction;
 
   function validateClaimInputs(): { amount?: bigint; evidence?: string } {
-    const amount = parseMonInput(claimAmount);
+    const amount = parseMonInput(claimAmount, network);
     const normalizedEvidence = evidenceUri.trim();
     const nextAmountError =
       amount === undefined
-        ? "Enter a valid USDC amount with no more than 18 decimal places."
+        ? `Enter a valid ${network.symbol} amount with no more than ${network.decimals} decimal places.`
         : amount <= ZERO || amount > agreement.depositAmount
           ? "The claim must be greater than zero and no more than the recorded deposit."
           : undefined;
@@ -207,7 +216,7 @@ export function AgreementClaimActions({
   }
 
   const config = ACTION_CONFIG[action];
-  const parsedResolutionAward = action === "resolve" ? parseMonInput(claimAmount) : undefined;
+  const parsedResolutionAward = action === "resolve" ? parseMonInput(claimAmount, network) : undefined;
   const validResolutionAward =
     parsedResolutionAward !== undefined &&
     parsedResolutionAward >= ZERO &&
@@ -234,7 +243,7 @@ export function AgreementClaimActions({
             </p>
             <div className="form-field">
               <label htmlFor="claimAmount">Claim amount</label>
-              <p id="claimAmount-help">More than 0 USDC and no more than the {formatEther(agreement.depositAmount)} USDC deposit.</p>
+              <p id="claimAmount-help">More than 0 {network.symbol} and no more than the {formatNativeAmount(agreement.depositAmount, network)} deposit.</p>
               <div className="input-suffix">
                 <input
                   id="claimAmount"
@@ -251,7 +260,7 @@ export function AgreementClaimActions({
                     if (amountError) setAmountError(undefined);
                   }}
                 />
-                <span>USDC</span>
+                <span>{network.symbol}</span>
               </div>
               {amountError && <span id="claimAmount-error" className="field-error" role="alert">{amountError}</span>}
             </div>
@@ -321,7 +330,7 @@ export function AgreementClaimActions({
             {action === "accept" ? (
               <>
                 <p>Acceptance permanently settles the owner&apos;s recorded claim and returns the exact remainder to the borrower.</p>
-                <PayoutPreview ownerAward={agreement.claimAmount} borrowerRefund={lifecycle.borrowerRefund} />
+                <PayoutPreview network={network} ownerAward={agreement.claimAmount} borrowerRefund={lifecycle.borrowerRefund} />
                 <label className="action-confirmation">
                   <input type="checkbox" checked={confirmed} disabled={lifecycle.pending} onChange={(event) => setConfirmed(event.target.checked)} />
                   I confirm this exact and irreversible claim payout.
@@ -351,7 +360,7 @@ export function AgreementClaimActions({
           <>
             <p>The borrower&apos;s chain-timed response window ended without a response. Finalizing permanently pays the recorded claim and refunds the remainder.</p>
             <p className="chain-deadline">The response deadline was reached at <ChainTime seconds={lifecycle.claimResponseDeadline} />.</p>
-            <PayoutPreview ownerAward={agreement.claimAmount} borrowerRefund={lifecycle.borrowerRefund} />
+            <PayoutPreview network={network} ownerAward={agreement.claimAmount} borrowerRefund={lifecycle.borrowerRefund} />
             <label className="action-confirmation">
               <input type="checkbox" checked={confirmed} disabled={lifecycle.pending} onChange={(event) => setConfirmed(event.target.checked)} />
               I confirm this exact and irreversible claim payout.
@@ -367,7 +376,7 @@ export function AgreementClaimActions({
             <p>You are the recorded arbiter. Your award permanently determines the owner&apos;s share; the borrower receives the exact remainder of the original deposit.</p>
             <div className="form-field claim-resolution-field">
               <label htmlFor="ownerAward">Owner award</label>
-              <p id="ownerAward-help">From 0 USDC through the full {formatEther(agreement.depositAmount)} USDC deposit.</p>
+              <p id="ownerAward-help">From 0 {network.symbol} through the full {formatNativeAmount(agreement.depositAmount, network)} deposit.</p>
               <div className="input-suffix">
                 <input
                   id="ownerAward"
@@ -383,12 +392,12 @@ export function AgreementClaimActions({
                     setConfirmed(false);
                   }}
                 />
-                <span>USDC</span>
+                <span>{network.symbol}</span>
               </div>
               {claimAmount.trim().length > 0 && !validResolutionAward && <span className="field-error" role="alert">Enter an amount from zero through the full deposit, with no more than 18 decimals.</span>}
             </div>
             {validResolutionAward && (
-              <PayoutPreview ownerAward={parsedResolutionAward} borrowerRefund={agreement.depositAmount - parsedResolutionAward} />
+              <PayoutPreview network={network} ownerAward={parsedResolutionAward} borrowerRefund={agreement.depositAmount - parsedResolutionAward} />
             )}
             <label className="action-confirmation action-confirmation-danger">
               <input type="checkbox" checked={confirmed} disabled={lifecycle.pending || !validResolutionAward} onChange={(event) => setConfirmed(event.target.checked)} />

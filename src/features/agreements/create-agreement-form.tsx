@@ -19,7 +19,7 @@ import {
   decodeEventLog,
   getAddress,
   isAddress,
-  parseEther,
+  parseUnits,
   zeroAddress,
   type Address,
   type Hash,
@@ -31,12 +31,13 @@ import {
   useWalletClient,
 } from "wagmi";
 import { z } from "zod";
-import { arcMainnet } from "@/config/arc-mainnet";
 import { isSafeExternalUri } from "@/lib/web3/agreement";
 import {
+  getOmsetProContract,
   getTransactionExplorerUrl,
-  omsetProContract,
+  type OmsetProNetwork,
 } from "@/lib/web3/contract";
+import { useOmsetProNetwork } from "@/providers/network-provider";
 import {
   explainContractError,
   isRpcError,
@@ -116,7 +117,7 @@ function normalizeWalletAddress(value?: string): Address | undefined {
   }
 }
 
-function createAgreementSchema(owner?: Address) {
+function createAgreementSchema(owner: Address | undefined, network: OmsetProNetwork) {
   const requiredAddress = z
     .string()
     .trim()
@@ -145,12 +146,12 @@ function createAgreementSchema(owner?: Address) {
         .min(1, "Enter a deposit amount.")
         .refine((value) => {
           try {
-            const wei = parseEther(value);
+            const wei = parseUnits(value, network.decimals);
             return wei > ZERO && wei <= UINT256_MAX;
           } catch {
             return false;
           }
-        }, "Enter a positive USDC amount with no more than 18 decimals."),
+        }, `Enter a positive ${network.symbol} amount with no more than ${network.decimals} decimals.`),
       handoverDeadline: z.string().min(1, "Choose a handover deadline."),
       returnDeadline: z.string().min(1, "Choose a return deadline."),
       inspectionPeriod: z.string().trim(),
@@ -227,7 +228,10 @@ function createAgreementSchema(owner?: Address) {
     });
 }
 
-function buildCreateAgreementArguments(values: CreateAgreementValues) {
+function buildCreateAgreementArguments(
+  values: CreateAgreementValues,
+  network: OmsetProNetwork,
+) {
   const handover = unixSeconds(values.handoverDeadline);
   const returnDeadline = unixSeconds(values.returnDeadline);
   const inspection = periodSeconds(values.inspectionPeriod, values.inspectionUnit);
@@ -249,7 +253,7 @@ function buildCreateAgreementArguments(values: CreateAgreementValues) {
     getAddress(values.arbiter.trim()),
     values.itemName.trim(),
     values.itemMetadataURI.trim(),
-    parseEther(values.depositAmount.trim()),
+    parseUnits(values.depositAmount.trim(), network.decimals),
     handover,
     returnDeadline,
     inspection,
@@ -266,6 +270,7 @@ function FieldError({ message }: { message?: string }) {
 }
 
 function TransactionStatus({ state }: { state: TransactionState }) {
+  const { network } = useOmsetProNetwork();
   if (state.stage === "idle") return null;
 
   const pending = [
@@ -317,7 +322,7 @@ function TransactionStatus({ state }: { state: TransactionState }) {
         {hash && (
           <a
             className="transaction-link"
-            href={getTransactionExplorerUrl(hash)}
+            href={getTransactionExplorerUrl(hash, network)}
             target="_blank"
             rel="noreferrer"
           >
@@ -335,7 +340,9 @@ export function CreateAgreementForm() {
   const { ready, authenticated, login } = usePrivy();
   const { wallet: activeWallet } = useActiveWallet();
   const connection = useConnection();
-  const publicClient = usePublicClient({ chainId: arcMainnet.id });
+  const { network } = useOmsetProNetwork();
+  const contract = getOmsetProContract(network);
+  const publicClient = usePublicClient({ chainId: network.chain.id });
   const walletClient = useWalletClient();
   const switchChain = useSwitchChain();
   const [transaction, setTransaction] = useState<TransactionState>({ stage: "idle" });
@@ -357,7 +364,10 @@ export function CreateAgreementForm() {
     (activeWallet?.type === "ethereum"
       ? Number(activeWallet.chainId.replace("eip155:", ""))
       : undefined);
-  const schema = useMemo(() => createAgreementSchema(ownerAddress), [ownerAddress]);
+  const schema = useMemo(
+    () => createAgreementSchema(ownerAddress, network),
+    [ownerAddress, network],
+  );
   const defaults = useMemo(() => defaultDeadlines(), []);
   const form = useForm<CreateAgreementValues>({
     resolver: zodResolver(schema),
@@ -386,18 +396,18 @@ export function CreateAgreementForm() {
   const hasEvmWallet = Boolean(
     walletClient.data && walletClientAddress && ownerAddress && !signerAddressMismatch,
   );
-  const isCorrectNetwork = activeChainId === arcMainnet.id;
+  const isCorrectNetwork = activeChainId === network.chain.id && network.isDeployed;
 
   async function handleSwitchNetwork() {
     try {
-      await switchChain.switchChainAsync({ chainId: arcMainnet.id });
+      await switchChain.switchChainAsync({ chainId: network.chain.id });
     } catch (error) {
       const explained = explainContractError(error);
       setTransaction({
         stage: isUserRejectedError(error) ? "rejected" : "rpc-error",
         message: isUserRejectedError(error)
           ? "The network switch was rejected in your wallet."
-          : "The wallet could not switch to Arc Mainnet.",
+          : `The wallet could not switch to ${network.chain.name}.`,
         technical: explained.technical,
       });
     }
@@ -434,14 +444,14 @@ export function CreateAgreementForm() {
     if (!isCorrectNetwork) {
       setTransaction({
         stage: "rpc-error",
-        message: "Switch to Arc Mainnet before submitting this agreement.",
+        message: `Switch to ${network.chain.name} before submitting this agreement.`,
       });
       return;
     }
     if (!publicClient) {
       setTransaction({
         stage: "rpc-error",
-        message: "The Arc Mainnet RPC client is unavailable. Try again shortly.",
+        message: `The ${network.chain.name} RPC client is unavailable. Try again shortly.`,
       });
       return;
     }
@@ -457,7 +467,7 @@ export function CreateAgreementForm() {
 
     let args: ReturnType<typeof buildCreateAgreementArguments>;
     try {
-      args = buildCreateAgreementArguments(parsedValues.data);
+      args = buildCreateAgreementArguments(parsedValues.data, network);
     } catch (error) {
       const explained = explainContractError(error);
       setTransaction({
@@ -473,8 +483,8 @@ export function CreateAgreementForm() {
     try {
       const simulation = await publicClient.simulateContract({
         account: ownerAddress,
-        address: omsetProContract.address,
-        abi: omsetProContract.abi,
+        address: contract.address!,
+        abi: contract.abi,
         functionName: "createAgreement",
         args,
       });
@@ -516,12 +526,12 @@ export function CreateAgreementForm() {
 
       let agreementId: bigint | undefined;
       for (const log of receipt.logs) {
-        if (log.address.toLowerCase() !== omsetProContract.address.toLowerCase()) {
+        if (log.address.toLowerCase() !== contract.address!.toLowerCase()) {
           continue;
         }
         try {
           const decoded = decodeEventLog({
-            abi: omsetProContract.abi,
+            abi: contract.abi,
             data: log.data,
             topics: log.topics,
           });
@@ -596,8 +606,8 @@ export function CreateAgreementForm() {
               <p className="eyebrow">New item lending agreement</p>
               <h1 id="create-title">Structure an item lending agreement</h1>
               <p>
-                Define the physical item, participants, refundable native-USDC security
-                deposit, and lifecycle deadlines. Review everything before signing.
+                Define the physical item, participants, refundable native-{network.symbol} security
+                deposit on {network.chain.name}, and lifecycle deadlines. Review everything before signing.
               </p>
             </div>
             <span className="form-step">01 / Create</span>
@@ -618,12 +628,25 @@ export function CreateAgreementForm() {
             </div>
           ) : null}
 
-          {hasEvmWallet && !isCorrectNetwork && (
+          {!network.isDeployed && (
+            <div className="network-alert" role="alert">
+              <CircleAlert aria-hidden="true" size={20} />
+              <div>
+                <strong>Not deployed yet</strong>
+                <p>
+                  OmsetPro is not deployed on {network.chain.name} yet. Select
+                  Arc Mainnet to create an agreement.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {hasEvmWallet && network.isDeployed && !isCorrectNetwork && (
             <div className="network-alert" role="alert">
               <CircleAlert aria-hidden="true" size={20} />
               <div>
                 <strong>Wrong network</strong>
-                <p>Creating agreements requires Arc Mainnet (chain ID 5042).</p>
+                <p>Creating agreements requires {network.chain.name} (chain ID {network.chain.id}).</p>
               </div>
               <button
                 className="button button-primary"
@@ -631,7 +654,7 @@ export function CreateAgreementForm() {
                 onClick={() => void handleSwitchNetwork()}
                 disabled={switchChain.isPending}
               >
-                {switchChain.isPending ? "Switching…" : "Switch to Arc Mainnet"}
+                {switchChain.isPending ? "Switching…" : `Switch to ${network.chain.name}`}
               </button>
             </div>
           )}
@@ -708,7 +731,7 @@ export function CreateAgreementForm() {
               <legend>Security deposit and settlement timing</legend>
               <div className="form-field">
                 <label htmlFor="depositAmount">Security deposit</label>
-                <p id="depositAmount-help">Refundable native USDC recorded now and funded by the renter / borrower later. This is not a rental fee.</p>
+                <p id="depositAmount-help">Refundable native {network.symbol} recorded now and funded by the renter / borrower later. This is not a rental fee.</p>
                 <div className="input-suffix">
                   <input
                     id="depositAmount"
@@ -720,7 +743,7 @@ export function CreateAgreementForm() {
                     aria-invalid={Boolean(errors.depositAmount)}
                     {...form.register("depositAmount")}
                   />
-                  <span>USDC</span>
+                  <span>{network.symbol}</span>
                 </div>
                 <span id="depositAmount-error"><FieldError message={errors.depositAmount?.message} /></span>
               </div>
@@ -815,11 +838,11 @@ export function CreateAgreementForm() {
           <h2 id="receipt-title">One onchain action</h2>
           <ol>
             <li><span>1</span><div><strong>Validate</strong><p>Check every role, amount, and deadline.</p></div></li>
-            <li><span>2</span><div><strong>Simulate</strong><p>Ask Arc Mainnet whether the contract call would succeed.</p></div></li>
+            <li><span>2</span><div><strong>Simulate</strong><p>Ask {network.chain.name} whether the contract call would succeed.</p></div></li>
             <li><span>3</span><div><strong>Confirm</strong><p>Your wallet submits only after your explicit approval.</p></div></li>
           </ol>
           <div className="receipt-rule" />
-          <p className="receipt-note">No USDC is transferred during creation. The recorded renter / borrower later funds the refundable security deposit plus the separate 1% protocol fee from the live agreement.</p>
+          <p className="receipt-note">No {network.symbol} is transferred during creation. The recorded renter / borrower later funds the refundable security deposit plus the separate 1% protocol fee from the live agreement.</p>
         </aside>
       </div>
     </main>

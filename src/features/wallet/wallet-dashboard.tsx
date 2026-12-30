@@ -15,11 +15,11 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { getAddress, type Address } from "viem";
 import { useBalance, useBytecode, useConnection } from "wagmi";
-import { arcMainnet } from "@/config/arc-mainnet";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { AgreementDiscovery } from "@/features/agreements/agreement-discovery";
-import { omsetProContract } from "@/lib/web3/contract";
-import { formatAddress, formatUsdcBalance } from "@/lib/web3/format";
+import { getAddressExplorerUrl } from "@/lib/web3/contract";
+import { useOmsetProNetwork } from "@/providers/network-provider";
+import { formatAddress, formatNativeAmount } from "@/lib/web3/format";
 
 type ConnectionState =
   | "loading"
@@ -88,6 +88,7 @@ async function copyAddress(
 }
 
 export function WalletDashboard() {
+  const { network } = useOmsetProNetwork();
   const { authenticated } = usePrivy();
   const connection = useConnection();
   const { wallet: activeWallet } = useActiveWallet();
@@ -102,20 +103,20 @@ export function WalletDashboard() {
     (activeWallet?.type === "ethereum"
       ? Number(activeWallet.chainId.replace("eip155:", ""))
       : undefined);
-  const isCorrectNetwork = activeChainId === arcMainnet.id;
+  const isCorrectNetwork = activeChainId === network.chain.id && network.isDeployed;
 
   const balance = useBalance({
     address: walletAddress,
-    chainId: arcMainnet.id,
+    chainId: network.chain.id,
     query: {
       enabled: authenticated && Boolean(walletAddress) && isCorrectNetwork,
     },
   });
   const contractCode = useBytecode({
-    address: omsetProContract.address,
-    chainId: arcMainnet.id,
+    address: network.contractAddress,
+    chainId: network.chain.id,
     query: {
-      enabled: authenticated,
+      enabled: authenticated && network.isDeployed,
     },
   });
 
@@ -135,7 +136,7 @@ export function WalletDashboard() {
     : undefined;
   const walletType = activeWalletType ?? connectorWalletType;
   const walletExplorerUrl = walletAddress
-    ? `${arcMainnet.blockExplorers.default.url}/address/${walletAddress}`
+    ? getAddressExplorerUrl(walletAddress, network)
     : undefined;
 
   let state: ConnectionState = "loading";
@@ -194,8 +195,8 @@ export function WalletDashboard() {
                 href={walletExplorerUrl}
                 target="_blank"
                 rel="noreferrer"
-                aria-label="View active wallet address on MonadVision"
-                title="View wallet on MonadVision"
+                aria-label={`View active wallet address on the ${network.chain.name} explorer`}
+                title="View wallet on explorer"
               >
                 <ArrowUpRight aria-hidden="true" size={16} />
               </a>
@@ -210,13 +211,13 @@ export function WalletDashboard() {
           </div>
           <div>
             <dt>Network</dt>
-            <dd>{isCorrectNetwork ? arcMainnet.name : "Wrong or unavailable"}</dd>
+            <dd>{isCorrectNetwork ? network.chain.name : network.isDeployed ? "Wrong or unavailable" : `${network.chain.name} (not deployed yet)`}</dd>
           </div>
           <div>
             <dt>Native balance</dt>
             <dd>
               {balance.isSuccess
-                ? `${formatUsdcBalance(balance.data.value)} USDC`
+                ? formatNativeAmount(balance.data.value, network)
                 : balance.isError
                   ? "RPC read failed"
                   : isCorrectNetwork && walletAddress
@@ -255,8 +256,8 @@ export function WalletDashboard() {
           <div className="inline-alert" role="alert">
             <CircleAlert aria-hidden="true" size={19} />
             <p>
-              Live Arc Mainnet data could not be confirmed. Check the RPC
-              configuration and try again.
+              Live {network.chain.name} data could not be confirmed. Check the
+              RPC configuration and try again.
             </p>
             <button className="text-button" type="button" onClick={refreshLiveState}>
               <RefreshCw aria-hidden="true" size={15} />
@@ -269,8 +270,9 @@ export function WalletDashboard() {
           <div className="inline-alert" role="status">
             <CircleAlert aria-hidden="true" size={19} />
             <p>
-              Select Arc Mainnet in your active wallet to make live reads
-              available.
+              {network.isDeployed
+                ? `Select ${network.chain.name} in your active wallet to make live reads available.`
+                : `OmsetPro is not deployed on ${network.chain.name} yet. Select Arc Mainnet to make live reads available.`}
             </p>
           </div>
         )}
@@ -283,14 +285,16 @@ export function WalletDashboard() {
         <p className="eyebrow">Network record</p>
         <h2 id="contract-title">OmsetPro contract</h2>
         <div className="contract-address-row">
-          <p className="contract-address" title={omsetProContract.address}>
-            {formatAddress(omsetProContract.address)}
+          <p className="contract-address" title={network.contractAddress}>
+            {network.contractAddress ? formatAddress(network.contractAddress) : "Not deployed yet"}
           </p>
           <button
             className="address-action-button"
             type="button"
+            disabled={!network.contractAddress}
             onClick={() =>
-              void copyAddress(omsetProContract.address, "Contract")
+              network.contractAddress &&
+              void copyAddress(network.contractAddress, "Contract")
             }
             aria-label="Copy full OmsetPro contract address"
             title="Copy contract address"
@@ -310,14 +314,14 @@ export function WalletDashboard() {
             {contractCode.isPending
               ? "Checking deployed bytecode"
               : contractAvailable
-                ? "Bytecode found on Arc Mainnet"
+                ? `Bytecode found on ${network.chain.name}`
                 : "Deployed bytecode not confirmed"}
           </span>
         </div>
 
         <a
           className="contract-link"
-          href={omsetProContract.explorerUrl}
+          href={network.contractExplorerUrl ?? network.explorerUrl}
           target="_blank"
           rel="noreferrer"
         >

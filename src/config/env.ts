@@ -12,16 +12,25 @@ const httpUrlSchema = z
     },
   );
 
+const addressSchema = z
+  .string()
+  .trim()
+  .refine(isAddress, { message: "must be a valid EVM address" })
+  .transform((value) => getAddress(value) as Address);
+
 const publicEnvSchema = z.object({
   NEXT_PUBLIC_PRIVY_APP_ID: z.string().trim().min(1),
 
   NEXT_PUBLIC_ARC_RPC_URL: httpUrlSchema,
 
-  NEXT_PUBLIC_OMSETPRO_CONTRACT_ADDRESS: z
-    .string()
-    .trim()
-    .refine(isAddress, { message: "must be a valid EVM address" })
-    .transform((value) => getAddress(value) as Address),
+  NEXT_PUBLIC_OMSETPRO_CONTRACT_ADDRESS: addressSchema,
+
+  // Optional: OmsetPro deployment on QMS Testnet. Unset/empty means the
+  // QMS network option is shown as not yet deployed instead of crashing.
+  NEXT_PUBLIC_OMSETPRO_QMS_CONTRACT_ADDRESS: z
+    .union([z.literal(""), addressSchema])
+    .optional()
+    .transform((value) => (value ? value : undefined)),
 });
 
 const parsedPublicEnv = publicEnvSchema.safeParse({
@@ -33,6 +42,9 @@ const parsedPublicEnv = publicEnvSchema.safeParse({
 
   NEXT_PUBLIC_OMSETPRO_CONTRACT_ADDRESS:
     process.env.NEXT_PUBLIC_OMSETPRO_CONTRACT_ADDRESS,
+
+  NEXT_PUBLIC_OMSETPRO_QMS_CONTRACT_ADDRESS:
+    process.env.NEXT_PUBLIC_OMSETPRO_QMS_CONTRACT_ADDRESS,
 });
 
 if (!parsedPublicEnv.success) {

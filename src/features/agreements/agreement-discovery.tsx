@@ -2,8 +2,6 @@
 
 import { ArrowUpRight, CircleAlert, FolderOpen, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { formatEther } from "viem";
-import { arcMainnet } from "@/config/arc-mainnet";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useCanonicalWallet } from "@/features/wallet/use-canonical-wallet";
 import {
@@ -12,6 +10,9 @@ import {
   type OnchainAgreement,
 } from "@/lib/web3/agreement";
 import { useAgreementDiscovery } from "@/features/agreements/use-agreement-discovery";
+import { formatNativeAmount } from "@/lib/web3/format";
+import { useOmsetProNetwork } from "@/providers/network-provider";
+import { useSwitchChain } from "wagmi";
 
 function Deadline({ agreement }: { agreement: OnchainAgreement }) {
   const deadline =
@@ -33,10 +34,12 @@ function Deadline({ agreement }: { agreement: OnchainAgreement }) {
 
 export function AgreementDiscovery() {
   const wallet = useCanonicalWallet();
-  const correctNetwork = wallet.chainId === arcMainnet.id;
+  const { network } = useOmsetProNetwork();
+  const switchChain = useSwitchChain();
+  const correctNetwork = wallet.chainId === network.chain.id;
   const discovery = useAgreementDiscovery(
     wallet.address,
-    Boolean(wallet.address) && correctNetwork,
+    Boolean(wallet.address) && correctNetwork && network.isDeployed,
   );
 
   if (!wallet.address) {
@@ -52,14 +55,39 @@ export function AgreementDiscovery() {
     );
   }
 
+  if (!network.isDeployed) {
+    return (
+      <section className="agreement-discovery discovery-state" role="alert">
+        <CircleAlert aria-hidden="true" size={22} />
+        <div>
+          <p className="eyebrow">Not deployed yet</p>
+          <h2>OmsetPro is not deployed on {network.chain.name} yet.</h2>
+          <p>Select Arc Mainnet to load your agreements.</p>
+        </div>
+      </section>
+    );
+  }
+
   if (!correctNetwork) {
     return (
       <section className="agreement-discovery discovery-state" role="alert">
         <CircleAlert aria-hidden="true" size={22} />
         <div>
           <p className="eyebrow">Wrong network</p>
-          <h2>Switch to Arc Mainnet to load your agreements.</h2>
-          <p>Role-based discovery is available on chain ID 5042.</p>
+          <h2>Switch to {network.chain.name} to load your agreements.</h2>
+          <p>Role-based discovery is available on chain ID {network.chain.id}.</p>
+          <button
+            className="button button-primary"
+            type="button"
+            disabled={switchChain.isPending}
+            onClick={() =>
+              void switchChain.switchChainAsync({ chainId: network.chain.id })
+            }
+          >
+            {switchChain.isPending
+              ? "Switching…"
+              : `Switch to ${network.chain.name}`}
+          </button>
         </div>
       </section>
     );
@@ -81,7 +109,7 @@ export function AgreementDiscovery() {
         <div>
           <p className="eyebrow">RPC failure</p>
           <h2>Your agreement lists could not be read.</h2>
-          <p>Arc Mainnet or the configured RPC may be temporarily unavailable. No static data was substituted.</p>
+          <p>{network.chain.name} or the configured RPC may be temporarily unavailable. No static data was substituted.</p>
           <button className="text-button" type="button" onClick={() => void discovery.refetch()}>
             <RefreshCw aria-hidden="true" size={15} /> Retry discovery
           </button>
@@ -126,7 +154,7 @@ export function AgreementDiscovery() {
               </div>
               <h3>{agreement.itemName}</h3>
               <dl>
-                <div><dt>Deposit</dt><dd>{formatEther(agreement.depositAmount)} USDC</dd></div>
+                <div><dt>Deposit</dt><dd>{formatNativeAmount(agreement.depositAmount, network)}</dd></div>
                 <div><dt>Your role</dt><dd>{roles.join(" · ")}</dd></div>
               </dl>
               <p className="agreement-card-deadline"><Deadline agreement={agreement} /></p>

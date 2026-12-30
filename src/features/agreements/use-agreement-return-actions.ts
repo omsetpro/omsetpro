@@ -4,7 +4,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { decodeEventLog, type Hash } from "viem";
 import { useBalance, useBlock, usePublicClient } from "wagmi";
-import { arcMainnet } from "@/config/arc-mainnet";
 import {
   isTransactionPending,
   type TransactionState,
@@ -15,7 +14,8 @@ import {
   type OnchainAgreement,
 } from "@/lib/web3/agreement";
 import { agreementQueryKeys } from "@/lib/web3/agreement-queries";
-import { omsetProContract } from "@/lib/web3/contract";
+import { getOmsetProContract } from "@/lib/web3/contract";
+import { useOmsetProNetwork } from "@/providers/network-provider";
 import {
   explainContractError,
   isRpcError,
@@ -36,17 +36,19 @@ export function useAgreementReturnActions({
   onAgreementChanged: () => Promise<void>;
 }) {
   const wallet = useCanonicalWallet();
-  const publicClient = usePublicClient({ chainId: arcMainnet.id });
+  const { network } = useOmsetProNetwork();
+  const contract = getOmsetProContract(network);
+  const publicClient = usePublicClient({ chainId: network.chain.id });
   const queryClient = useQueryClient();
   const block = useBlock({
-    chainId: arcMainnet.id,
+    chainId: network.chain.id,
     watch: true,
-    query: { enabled: wallet.chainId === arcMainnet.id },
+    query: { enabled: wallet.chainId === network.chain.id },
   });
   const borrowerBalance = useBalance({
     address: agreement.borrower,
-    chainId: arcMainnet.id,
-    query: { enabled: wallet.chainId === arcMainnet.id },
+    chainId: network.chain.id,
+    query: { enabled: wallet.chainId === network.chain.id },
   });
   const [transaction, setTransaction] = useState<TransactionState>({
     stage: "idle",
@@ -62,12 +64,12 @@ export function useAgreementReturnActions({
   const isOwner = Boolean(
     wallet.address && sameAddress(wallet.address, agreement.owner),
   );
-  const correctNetwork = wallet.chainId === arcMainnet.id;
+  const correctNetwork = wallet.chainId === network.chain.id && network.isDeployed;
   const signerSynchronized = Boolean(
     wallet.writeAddress &&
       wallet.walletClient &&
       !wallet.signerMismatch &&
-      wallet.walletClient.chain?.id === arcMainnet.id &&
+      wallet.walletClient.chain?.id === network.chain.id &&
       correctNetwork,
   );
   const potentiallyAuthorized =
@@ -124,17 +126,17 @@ export function useAgreementReturnActions({
         stage: "rpc-error",
         message: wallet.signerMismatch
           ? "The connected account and signing wallet are out of sync. Reconnect before submitting."
-          : "An active synchronized wallet signer and Arc Mainnet RPC client are required.",
+          : `An active synchronized wallet signer and ${network.chain.name} RPC client are required.`,
       });
       return;
     }
     if (
-      wallet.chainId !== arcMainnet.id ||
-      wallet.walletClient.chain?.id !== arcMainnet.id
+      wallet.chainId !== network.chain.id ||
+      wallet.walletClient.chain?.id !== network.chain.id
     ) {
       setTransaction({
         stage: "rpc-error",
-        message: "Switch the active signing wallet to Arc Mainnet before submitting.",
+        message: `Switch the active signing wallet to ${network.chain.name} before submitting.`,
       });
       return;
     }
@@ -147,14 +149,14 @@ export function useAgreementReturnActions({
         const args = [agreement.id, submittedProofUri!] as const;
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "requestReturn",
           args,
         });
         setTransaction({ stage: "estimating" });
         await publicClient.estimateContractGas({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "requestReturn",
           args,
         });
@@ -163,14 +165,14 @@ export function useAgreementReturnActions({
         const args = [agreement.id] as const;
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "confirmSuccessfulReturn",
           args,
         });
         setTransaction({ stage: "estimating" });
         await publicClient.estimateContractGas({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "confirmSuccessfulReturn",
           args,
         });
@@ -179,14 +181,14 @@ export function useAgreementReturnActions({
         const args = [agreement.id] as const;
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "finalizeUnansweredReturn",
           args,
         });
         setTransaction({ stage: "estimating" });
         await publicClient.estimateContractGas({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "finalizeUnansweredReturn",
           args,
         });
@@ -234,10 +236,10 @@ export function useAgreementReturnActions({
 
       let expectedEventFound = false;
       for (const log of receipt.logs) {
-        if (!sameAddress(log.address, omsetProContract.address)) continue;
+        if (!sameAddress(log.address, contract.address!)) continue;
         try {
           const decoded = decodeEventLog({
-            abi: omsetProContract.abi,
+            abi: contract.abi,
             data: log.data,
             topics: log.topics,
           });
@@ -282,7 +284,7 @@ export function useAgreementReturnActions({
       ]);
 
       const liveAgreement = await publicClient.readContract({
-        ...omsetProContract,
+        ...contract,
         functionName: "getAgreement",
         args: [agreement.id],
       });

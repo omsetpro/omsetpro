@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Brand } from "@/components/layout/brand";
+import { NetworkSelector } from "@/components/layout/network-selector";
 
 export function SiteHeader({ actions }: { actions: ReactNode }) {
   return (
@@ -14,6 +15,7 @@ export function SiteHeader({ actions }: { actions: ReactNode }) {
             <Link href="/create">Create</Link>
             <Link href="/bridge">Bridge</Link>
           </nav>
+          <NetworkSelector />
           <div className="account-actions">{actions}</div>
         </div>
       </div>

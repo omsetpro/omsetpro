@@ -10,6 +10,7 @@ import { arcMainnet } from "@/config/arc-mainnet";
 import { qmsTestnet } from "@/config/qms-testnet";
 import { wagmiConfig } from "@/config/wagmi";
 import { circleViemMainnetChains } from "@/features/bridge/circle-bridge";
+import { NetworkProvider } from "@/providers/network-provider";
 
 export function AppProviders({ children }: { children: ReactNode }) {
   const [queryClient] = useState(
@@ -53,7 +54,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
     >
       <QueryClientProvider client={queryClient}>
         <WagmiProvider config={wagmiConfig}>
-          {children}
+          <NetworkProvider>{children}</NetworkProvider>
           <Toaster
             position="top-center"
             toastOptions={{

@@ -3,6 +3,7 @@
 import { ArrowUpRight, CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
 import type { Hash } from "viem";
 import { getTransactionExplorerUrl } from "@/lib/web3/contract";
+import { useOmsetProNetwork } from "@/providers/network-provider";
 
 export type TransactionState =
   | { stage: "idle" | "simulating" | "estimating" | "awaiting-confirmation" }
@@ -19,6 +20,7 @@ export function isTransactionPending(state: TransactionState): boolean {
 }
 
 export function TransactionStatus({ state }: { state: TransactionState }) {
+  const { network } = useOmsetProNetwork();
   if (state.stage === "idle") return null;
   const pending = isTransactionPending(state);
   const failed = ["rejected", "reverted", "simulation-error", "rpc-error", "verification-error"].includes(state.stage);
@@ -45,7 +47,7 @@ export function TransactionStatus({ state }: { state: TransactionState }) {
         {"message" in state && <p>{state.message}</p>}
         {"technical" in state && state.technical && <details><summary>Technical details</summary><p className="technical-error">{state.technical}</p></details>}
         {hash && (
-          <a className="transaction-link" href={getTransactionExplorerUrl(hash)} target="_blank" rel="noreferrer">
+          <a className="transaction-link" href={getTransactionExplorerUrl(hash, network)} target="_blank" rel="noreferrer">
             View transaction {hash.slice(0, 10)}…{hash.slice(-6)} <ArrowUpRight aria-hidden="true" size={15} />
           </a>
         )}

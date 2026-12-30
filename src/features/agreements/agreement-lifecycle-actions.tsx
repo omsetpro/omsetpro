@@ -3,9 +3,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, HandCoins, PackageCheck, RotateCcw } from "lucide-react";
 import { useState } from "react";
-import { formatEther, type Hash } from "viem";
+import type { Hash } from "viem";
 import { useBalance, useBlock, usePublicClient, useReadContract } from "wagmi";
-import { arcMainnet } from "@/config/arc-mainnet";
 import {
   isTransactionPending,
   TransactionStatus,
@@ -14,7 +13,9 @@ import {
 import { useCanonicalWallet } from "@/features/wallet/use-canonical-wallet";
 import type { OnchainAgreement } from "@/lib/web3/agreement";
 import { agreementQueryKeys } from "@/lib/web3/agreement-queries";
-import { omsetProContract } from "@/lib/web3/contract";
+import { getOmsetProContract } from "@/lib/web3/contract";
+import { formatNativeAmount } from "@/lib/web3/format";
+import { useOmsetProNetwork } from "@/providers/network-provider";
 import { explainContractError, isRpcError, isUserRejectedError } from "@/lib/web3/errors";
 
 type LifecycleAction = "fund" | "handover" | "refund";
@@ -51,31 +52,33 @@ export function AgreementLifecycleActions({
   onAgreementChanged: () => Promise<void>;
 }) {
   const wallet = useCanonicalWallet();
-  const publicClient = usePublicClient({ chainId: arcMainnet.id });
+  const { network } = useOmsetProNetwork();
+  const contract = getOmsetProContract(network);
+  const publicClient = usePublicClient({ chainId: network.chain.id });
   const queryClient = useQueryClient();
   const block = useBlock({
-    chainId: arcMainnet.id,
+    chainId: network.chain.id,
     watch: true,
-    query: { enabled: wallet.chainId === arcMainnet.id },
+    query: { enabled: wallet.chainId === network.chain.id },
   });
   const balance = useBalance({
     address: wallet.address,
-    chainId: arcMainnet.id,
-    query: { enabled: Boolean(wallet.address) && wallet.chainId === arcMainnet.id },
+    chainId: network.chain.id,
+    query: { enabled: Boolean(wallet.address) && wallet.chainId === network.chain.id },
   });
   const fundingRequired = useReadContract({
-    ...omsetProContract,
+    ...contract,
     functionName: "totalFundingRequired",
     args: [agreement.depositAmount],
-    chainId: arcMainnet.id,
-    query: { enabled: agreement.status === 0 },
+    chainId: network.chain.id,
+    query: { enabled: agreement.status === 0 && network.isDeployed },
   });
   const [transaction, setTransaction] = useState<TransactionState>({ stage: "idle" });
   const [transactionAction, setTransactionAction] =
     useState<LifecycleAction>();
   const [handoverConfirmed, setHandoverConfirmed] = useState(false);
 
-  const correctNetwork = wallet.chainId === arcMainnet.id;
+  const correctNetwork = wallet.chainId === network.chain.id && network.isDeployed;
   const beforeDeadline = block.data ? block.data.timestamp < agreement.handoverDeadline : false;
   const isBorrower =
     wallet.address?.toLowerCase() === agreement.borrower.toLowerCase();
@@ -113,7 +116,7 @@ export function AgreementLifecycleActions({
       return (
         <section className="lifecycle-action-panel" role="alert">
           <CircleAlert aria-hidden="true" size={21} />
-          <div><strong>Chain time unavailable</strong><p>The action cannot be offered until the latest Arc Mainnet block timestamp is confirmed.</p></div>
+          <div><strong>Chain time unavailable</strong><p>The action cannot be offered until the latest {network.chain.name} block timestamp is confirmed.</p></div>
         </section>
       );
     }
@@ -132,14 +135,14 @@ export function AgreementLifecycleActions({
     if (!publicClient || !wallet.writeAddress || !wallet.walletClient) {
       const message = wallet.signerMismatch
         ? "The connected account and signing wallet are out of sync. Reconnect before submitting."
-        : "An active wallet-client signer and Arc Mainnet RPC client are required.";
+        : `An active wallet-client signer and ${network.chain.name} RPC client are required.`;
       setTransaction({ stage: "rpc-error", message });
       return;
     }
     const walletClient = wallet.walletClient;
     const writeAddress = wallet.writeAddress;
-    if (wallet.chainId !== arcMainnet.id || wallet.walletClient.chain?.id !== arcMainnet.id) {
-      setTransaction({ stage: "rpc-error", message: "Switch the active signing wallet to Arc Mainnet before submitting." });
+    if (wallet.chainId !== network.chain.id || wallet.walletClient.chain?.id !== network.chain.id) {
+      setTransaction({ stage: "rpc-error", message: `Switch the active signing wallet to ${network.chain.name} before submitting.` });
       return;
     }
     if (action === "handover" && !handoverConfirmed) return;
@@ -149,14 +152,14 @@ export function AgreementLifecycleActions({
     try {
       if (action === "fund") {
         fundingTotal = await publicClient.readContract({
-          ...omsetProContract,
+          ...contract,
           functionName: "totalFundingRequired",
           args: [agreement.depositAmount],
         });
         const simulation = await publicClient.simulateContract({
             account: writeAddress,
-            address: omsetProContract.address,
-            abi: omsetProContract.abi,
+            address: contract.address!,
+            abi: contract.abi,
             functionName: "fundAgreement",
             args: [agreement.id],
             value: fundingTotal,
@@ -165,8 +168,8 @@ export function AgreementLifecycleActions({
       } else if (action === "handover") {
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          address: omsetProContract.address,
-          abi: omsetProContract.abi,
+          address: contract.address!,
+          abi: contract.abi,
           functionName: "confirmHandover",
           args: [agreement.id],
         });
@@ -174,8 +177,8 @@ export function AgreementLifecycleActions({
       } else {
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          address: omsetProContract.address,
-          abi: omsetProContract.abi,
+          address: contract.address!,
+          abi: contract.abi,
           functionName: "refundUnhandedAgreement",
           args: [agreement.id],
         });
@@ -187,8 +190,8 @@ export function AgreementLifecycleActions({
         const [gas, gasPrice, liveBalance] = await Promise.all([
           publicClient.estimateContractGas({
             account: writeAddress,
-            address: omsetProContract.address,
-            abi: omsetProContract.abi,
+            address: contract.address!,
+            abi: contract.abi,
             functionName: "fundAgreement",
             args: [agreement.id],
             value: fundingTotal,
@@ -200,7 +203,7 @@ export function AgreementLifecycleActions({
         if (liveBalance < required) {
           setTransaction({
             stage: "simulation-error",
-            message: `This wallet needs at least ${formatEther(required)} USDC for the agreement amount, 1% fee, and current estimated gas, but has ${formatEther(liveBalance)} USDC.`,
+            message: `This wallet needs at least ${formatNativeAmount(required, network)} for the agreement amount, 1% fee, and current estimated gas, but has ${formatNativeAmount(liveBalance, network)}.`,
           });
           return;
         }
@@ -242,7 +245,7 @@ export function AgreementLifecycleActions({
         return;
       }
       const liveAgreement = await publicClient.readContract({
-        ...omsetProContract,
+        ...contract,
         functionName: "getAgreement",
         args: [agreement.id],
       });
@@ -283,19 +286,19 @@ export function AgreementLifecycleActions({
           <dl className="funding-summary">
             <div>
               <dt>Security deposit / escrow</dt>
-              <dd>{formatEther(agreement.depositAmount)} USDC</dd>
+              <dd>{formatNativeAmount(agreement.depositAmount, network)}</dd>
             </div>
             <div>
               <dt>OmsetPro fee <span>1%</span></dt>
-              <dd>{fundingRequired.isSuccess ? `${formatEther(fundingRequired.data - agreement.depositAmount)} USDC` : fundingRequired.isError ? "Contract read failed" : "Loading…"}</dd>
+              <dd>{fundingRequired.isSuccess ? `${formatNativeAmount(fundingRequired.data - agreement.depositAmount, network)}` : fundingRequired.isError ? "Contract read failed" : "Loading…"}</dd>
             </div>
             <div className="funding-total">
               <dt>Total funding required</dt>
-              <dd>{fundingRequired.isSuccess ? `${formatEther(fundingRequired.data)} USDC` : fundingRequired.isError ? "Contract read failed" : "Loading…"}</dd>
+              <dd>{fundingRequired.isSuccess ? `${formatNativeAmount(fundingRequired.data, network)}` : fundingRequired.isError ? "Contract read failed" : "Loading…"}</dd>
             </div>
             <div className="funding-wallet">
               <dt>Live wallet balance</dt>
-              <dd>{balance.isSuccess ? `${formatEther(balance.data.value)} USDC` : balance.isError ? "RPC read failed" : "Loading…"}</dd>
+              <dd>{balance.isSuccess ? `${formatNativeAmount(balance.data.value, network)}` : balance.isError ? "RPC read failed" : "Loading…"}</dd>
             </div>
           </dl>
         )}

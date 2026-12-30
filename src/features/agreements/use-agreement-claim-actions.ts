@@ -8,11 +8,11 @@ import {
   isTransactionPending,
   type TransactionState,
 } from "@/components/ui/transaction-status";
-import { arcMainnet } from "@/config/arc-mainnet";
 import { useCanonicalWallet } from "@/features/wallet/use-canonical-wallet";
 import { isSafeExternalUri, type OnchainAgreement } from "@/lib/web3/agreement";
 import { agreementQueryKeys } from "@/lib/web3/agreement-queries";
-import { omsetProContract } from "@/lib/web3/contract";
+import { getOmsetProContract } from "@/lib/web3/contract";
+import { useOmsetProNetwork } from "@/providers/network-provider";
 import {
   explainContractError,
   isRpcError,
@@ -51,26 +51,28 @@ export function useAgreementClaimActions({
   onAgreementChanged: () => Promise<void>;
 }) {
   const wallet = useCanonicalWallet();
-  const publicClient = usePublicClient({ chainId: arcMainnet.id });
+  const { network } = useOmsetProNetwork();
+  const contract = getOmsetProContract(network);
+  const publicClient = usePublicClient({ chainId: network.chain.id });
   const queryClient = useQueryClient();
   const block = useBlock({
-    chainId: arcMainnet.id,
+    chainId: network.chain.id,
     watch: true,
     query: {
       enabled:
-        wallet.chainId === arcMainnet.id &&
+        wallet.chainId === network.chain.id &&
         [2, 3, 4].includes(agreement.status),
     },
   });
   const ownerBalance = useBalance({
     address: agreement.owner,
-    chainId: arcMainnet.id,
-    query: { enabled: wallet.chainId === arcMainnet.id },
+    chainId: network.chain.id,
+    query: { enabled: wallet.chainId === network.chain.id },
   });
   const borrowerBalance = useBalance({
     address: agreement.borrower,
-    chainId: arcMainnet.id,
-    query: { enabled: wallet.chainId === arcMainnet.id },
+    chainId: network.chain.id,
+    query: { enabled: wallet.chainId === network.chain.id },
   });
   const [transaction, setTransaction] = useState<TransactionState>({
     stage: "idle",
@@ -91,12 +93,12 @@ export function useAgreementClaimActions({
   const isArbiter = Boolean(
     wallet.address && sameAddress(wallet.address, agreement.arbiter),
   );
-  const correctNetwork = wallet.chainId === arcMainnet.id;
+  const correctNetwork = wallet.chainId === network.chain.id && network.isDeployed;
   const signerSynchronized = Boolean(
     wallet.writeAddress &&
       wallet.walletClient &&
       !wallet.signerMismatch &&
-      wallet.walletClient.chain?.id === arcMainnet.id &&
+      wallet.walletClient.chain?.id === network.chain.id &&
       correctNetwork,
   );
   const potentiallyAuthorized =
@@ -185,17 +187,17 @@ export function useAgreementClaimActions({
         stage: "rpc-error",
         message: wallet.signerMismatch
           ? "The connected account and signing wallet are out of sync. Reconnect before submitting."
-          : "An active synchronized wallet signer and Arc Mainnet RPC client are required.",
+          : `An active synchronized wallet signer and ${network.chain.name} RPC client are required.`,
       });
       return;
     }
     if (
-      wallet.chainId !== arcMainnet.id ||
-      wallet.walletClient.chain?.id !== arcMainnet.id
+      wallet.chainId !== network.chain.id ||
+      wallet.walletClient.chain?.id !== network.chain.id
     ) {
       setTransaction({
         stage: "rpc-error",
-        message: "Switch the active signing wallet to Arc Mainnet before submitting.",
+        message: `Switch the active signing wallet to ${network.chain.name} before submitting.`,
       });
       return;
     }
@@ -209,14 +211,14 @@ export function useAgreementClaimActions({
         const args = [agreement.id, input.amount!, submittedEvidenceUri!] as const;
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "raiseDamageClaim",
           args,
         });
         setTransaction({ stage: "estimating" });
         await publicClient.estimateContractGas({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "raiseDamageClaim",
           args,
         });
@@ -225,14 +227,14 @@ export function useAgreementClaimActions({
         const args = [agreement.id, input.amount!, submittedEvidenceUri!] as const;
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "raiseOverdueClaim",
           args,
         });
         setTransaction({ stage: "estimating" });
         await publicClient.estimateContractGas({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "raiseOverdueClaim",
           args,
         });
@@ -241,14 +243,14 @@ export function useAgreementClaimActions({
         const args = [agreement.id] as const;
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "acceptClaim",
           args,
         });
         setTransaction({ stage: "estimating" });
         await publicClient.estimateContractGas({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "acceptClaim",
           args,
         });
@@ -257,14 +259,14 @@ export function useAgreementClaimActions({
         const args = [agreement.id] as const;
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "disputeClaim",
           args,
         });
         setTransaction({ stage: "estimating" });
         await publicClient.estimateContractGas({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "disputeClaim",
           args,
         });
@@ -273,14 +275,14 @@ export function useAgreementClaimActions({
         const args = [agreement.id] as const;
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "finalizeUnansweredClaim",
           args,
         });
         setTransaction({ stage: "estimating" });
         await publicClient.estimateContractGas({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "finalizeUnansweredClaim",
           args,
         });
@@ -289,14 +291,14 @@ export function useAgreementClaimActions({
         const args = [agreement.id, input.amount!] as const;
         const simulation = await publicClient.simulateContract({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "resolveDispute",
           args,
         });
         setTransaction({ stage: "estimating" });
         await publicClient.estimateContractGas({
           account: writeAddress,
-          ...omsetProContract,
+          ...contract,
           functionName: "resolveDispute",
           args,
         });
@@ -348,10 +350,10 @@ export function useAgreementClaimActions({
       let claimTimestamp: bigint | undefined;
       let expectedEventFound = false;
       for (const log of receipt.logs) {
-        if (!sameAddress(log.address, omsetProContract.address)) continue;
+        if (!sameAddress(log.address, contract.address!)) continue;
         try {
           const decoded = decodeEventLog({
-            abi: omsetProContract.abi,
+            abi: contract.abi,
             data: log.data,
             topics: log.topics,
           });
@@ -421,7 +423,7 @@ export function useAgreementClaimActions({
       }
 
       const liveAgreement = await publicClient.readContract({
-        ...omsetProContract,
+        ...contract,
         functionName: "getAgreement",
         args: [agreement.id],
       });

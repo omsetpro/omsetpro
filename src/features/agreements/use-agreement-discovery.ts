@@ -3,13 +3,13 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Address } from "viem";
 import { usePublicClient } from "wagmi";
-import { arcMainnet } from "@/config/arc-mainnet";
 import {
   agreementQueryKeys,
   type AgreementRole,
 } from "@/lib/web3/agreement-queries";
 import { normalizeAgreement, type OnchainAgreement } from "@/lib/web3/agreement";
-import { omsetProContract } from "@/lib/web3/contract";
+import { getOmsetProContract } from "@/lib/web3/contract";
+import { useOmsetProNetwork } from "@/providers/network-provider";
 
 // Keeps each RPC request small while retaining deterministic sequential reads.
 const AGREEMENT_DETAIL_BATCH_SIZE = 20;
@@ -20,30 +20,33 @@ export type DiscoveredAgreement = {
 };
 
 export function useAgreementDiscovery(address?: Address, enabled = true) {
-  const publicClient = usePublicClient({ chainId: arcMainnet.id });
+  const { network } = useOmsetProNetwork();
+  const contract = getOmsetProContract(network);
+  const publicClient = usePublicClient({ chainId: network.chain.id });
 
   return useQuery({
-    queryKey: agreementQueryKeys.discovery(address),
-    enabled: enabled && Boolean(address) && Boolean(publicClient),
+    queryKey: agreementQueryKeys.discovery(address, network.chain.id),
+    enabled:
+      enabled && network.isDeployed && Boolean(address) && Boolean(publicClient),
     retry: false,
     queryFn: async (): Promise<DiscoveredAgreement[]> => {
       if (!address || !publicClient) {
-        throw new Error("The Arc Mainnet RPC client or wallet is unavailable.");
+        throw new Error(`The ${network.chain.name} RPC client or wallet is unavailable.`);
       }
 
       const [ownerIds, borrowerIds, arbiterIds] = await Promise.all([
         publicClient.readContract({
-          ...omsetProContract,
+          ...contract,
           functionName: "getOwnerAgreementIds",
           args: [address],
         }),
         publicClient.readContract({
-          ...omsetProContract,
+          ...contract,
           functionName: "getBorrowerAgreementIds",
           args: [address],
         }),
         publicClient.readContract({
-          ...omsetProContract,
+          ...contract,
           functionName: "getArbiterAgreementIds",
           args: [address],
         }),
@@ -78,14 +81,29 @@ export function useAgreementDiscovery(address?: Address, enabled = true) {
         start += AGREEMENT_DETAIL_BATCH_SIZE
       ) {
         const batch = records.slice(start, start + AGREEMENT_DETAIL_BATCH_SIZE);
-        const results = await publicClient.multicall({
-          allowFailure: true,
-          contracts: batch.map(({ id }) => ({
-            ...omsetProContract,
-            functionName: "getAgreement" as const,
-            args: [id] as const,
-          })),
-        });
+        const results = network.chain.contracts?.multicall3
+          ? await publicClient.multicall({
+              allowFailure: true,
+              contracts: batch.map(({ id }) => ({
+                ...contract,
+                functionName: "getAgreement" as const,
+                args: [id] as const,
+              })),
+            })
+          : await Promise.all(
+              batch.map(async ({ id }) => {
+                try {
+                  const result = await publicClient.readContract({
+                    ...contract,
+                    functionName: "getAgreement",
+                    args: [id],
+                  });
+                  return { status: "success" as const, result };
+                } catch (error) {
+                  return { status: "failure" as const, error };
+                }
+              }),
+            );
 
         if (results.every((result) => result.status === "failure")) {
           throw new Error(

@@ -10,6 +10,7 @@ import { useState, type FormEvent } from "react";
 import { TransactionStatus } from "@/components/ui/transaction-status";
 import { useAgreementReturnActions } from "@/features/agreements/use-agreement-return-actions";
 import { isSafeExternalUri, type OnchainAgreement } from "@/lib/web3/agreement";
+import { useOmsetProNetwork } from "@/providers/network-provider";
 
 const ACTION_CONFIG = {
   request: {
@@ -56,6 +57,7 @@ export function AgreementReturnActions({
   onAgreementChanged: () => Promise<void>;
 }) {
   const lifecycle = useAgreementReturnActions({ agreement, onAgreementChanged });
+  const { network } = useOmsetProNetwork();
   const [proofUri, setProofUri] = useState("");
   const [proofError, setProofError] = useState<string>();
   const [returnConfirmed, setReturnConfirmed] = useState(false);
@@ -98,7 +100,7 @@ export function AgreementReturnActions({
           <CircleAlert aria-hidden="true" size={21} />
           <div>
             <strong>Wallet synchronization required</strong>
-            <p>The connected account and active Wagmi signer must match on Arc Mainnet before a return action can be offered.</p>
+            <p>The connected account and active Wagmi signer must match on {network.chain.name} before a return action can be offered.</p>
           </div>
         </section>
       );
@@ -114,7 +116,7 @@ export function AgreementReturnActions({
           <CircleAlert aria-hidden="true" size={21} />
           <div>
             <strong>Chain time unavailable</strong>
-            <p>The action cannot be offered until the latest Arc Mainnet block timestamp is confirmed.</p>
+            <p>The action cannot be offered until the latest {network.chain.name} block timestamp is confirmed.</p>
           </div>
         </section>
       );

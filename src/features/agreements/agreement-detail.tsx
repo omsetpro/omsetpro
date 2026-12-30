@@ -10,9 +10,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { formatEther } from "viem";
 import { useConnection, useReadContract, useSwitchChain } from "wagmi";
-import { arcMainnet } from "@/config/arc-mainnet";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { AgreementClaimActions } from "@/features/agreements/agreement-claim-actions";
 import { AgreementLifecycleActions } from "@/features/agreements/agreement-lifecycle-actions";
@@ -25,9 +23,11 @@ import {
 } from "@/lib/web3/agreement";
 import {
   getAddressExplorerUrl,
-  omsetProContract,
+  getOmsetProContract,
+  type OmsetProNetwork,
 } from "@/lib/web3/contract";
-import { formatAddress } from "@/lib/web3/format";
+import { formatAddress, formatNativeAmount } from "@/lib/web3/format";
+import { useOmsetProNetwork } from "@/providers/network-provider";
 
 const ZERO = BigInt(0);
 const ONE = BigInt(1);
@@ -45,8 +45,8 @@ function parseAgreementId(value: string): bigint | undefined {
   }
 }
 
-function formatDeposit(value: bigint): string {
-  return `${formatEther(value)} USDC`;
+function formatDeposit(value: bigint, network: OmsetProNetwork): string {
+  return formatNativeAmount(value, network);
 }
 
 function formatPeriod(seconds: bigint): string {
@@ -141,7 +141,7 @@ async function shareAgreement(
   toast.error("Could not share or copy the agreement link.");
 }
 
-function RoleRow({ label, address }: { label: string; address: `0x${string}` }) {
+function RoleRow({ label, address, network }: { label: string; address: `0x${string}`; network: OmsetProNetwork }) {
   return (
     <div className="role-row">
       <dt>{label}</dt>
@@ -158,10 +158,10 @@ function RoleRow({ label, address }: { label: string; address: `0x${string}` }) 
           </button>
           <a
             className="address-action-button"
-            href={getAddressExplorerUrl(address)}
+            href={getAddressExplorerUrl(address, network)}
             target="_blank"
             rel="noreferrer"
-            aria-label={`View ${label.toLowerCase()} on MonadVision`}
+            aria-label={`View ${label.toLowerCase()} on the ${network.chain.name} explorer`}
           >
             <ArrowUpRight aria-hidden="true" size={15} />
           </a>
@@ -173,9 +173,11 @@ function RoleRow({ label, address }: { label: string; address: `0x${string}` }) 
 
 function AgreementRecord({
   agreement,
+  network,
   onAgreementChanged,
 }: {
   agreement: OnchainAgreement;
+  network: OmsetProNetwork;
   onAgreementChanged: () => Promise<void>;
 }) {
   const metadataLink = getSafeMetadataLink(agreement.itemMetadataURI);
@@ -213,7 +215,7 @@ function AgreementRecord({
           </div>
           <div>
             <dt>Security deposit</dt>
-            <dd>{formatDeposit(agreement.depositAmount)}</dd>
+            <dd>{formatDeposit(agreement.depositAmount, network)}</dd>
           </div>
           <div className="data-wide">
             <dt>Item metadata URI</dt>
@@ -290,7 +292,7 @@ function AgreementRecord({
             <>
               <div>
                 <dt>Claim amount</dt>
-                <dd>{formatDeposit(agreement.claimAmount)}</dd>
+                <dd>{formatDeposit(agreement.claimAmount, network)}</dd>
               </div>
               <div>
                 <dt>Claim / dispute status</dt>
@@ -329,9 +331,9 @@ function AgreementRecord({
         <p className="eyebrow">Agreement roles</p>
         <h2 id="roles-title">People on record</h2>
         <dl>
-          <RoleRow label="Owner" address={agreement.owner} />
-          <RoleRow label="Renter / Borrower" address={agreement.borrower} />
-          <RoleRow label="Arbiter" address={agreement.arbiter} />
+          <RoleRow label="Owner" address={agreement.owner} network={network} />
+          <RoleRow label="Renter / Borrower" address={agreement.borrower} network={network} />
+          <RoleRow label="Arbiter" address={agreement.arbiter} network={network} />
         </dl>
         <p className="receipt-note">Eligible lifecycle actions appear only for the connected owner, borrower, or arbiter and are checked against live contract state and chain time.</p>
       </aside>
@@ -343,17 +345,19 @@ export function AgreementDetail({ agreementId: rawAgreementId }: { agreementId: 
   const agreementId = parseAgreementId(rawAgreementId);
   const connection = useConnection();
   const switchChain = useSwitchChain();
+  const { network } = useOmsetProNetwork();
+  const contract = getOmsetProContract(network);
   const wrongNetwork = Boolean(
-    connection.address && connection.chainId !== arcMainnet.id,
+    connection.address && connection.chainId !== network.chain.id,
   );
   const agreementQuery = useReadContract({
-    address: omsetProContract.address,
-    abi: omsetProContract.abi,
+    address: contract.address,
+    abi: contract.abi,
     functionName: "getAgreement",
     args: agreementId ? [agreementId] : undefined,
-    chainId: arcMainnet.id,
+    chainId: network.chain.id,
     query: {
-      enabled: agreementId !== undefined && !wrongNetwork,
+      enabled: agreementId !== undefined && !wrongNetwork && network.isDeployed,
       retry: false,
     },
   });
@@ -371,21 +375,34 @@ export function AgreementDetail({ agreementId: rawAgreementId }: { agreementId: 
     );
   }
 
+  if (!network.isDeployed) {
+    return (
+      <main className="detail-main site-shell">
+        <section className="state-sheet" role="alert">
+          <CircleAlert aria-hidden="true" size={28} />
+          <p className="eyebrow">Not deployed yet</p>
+          <h1>OmsetPro is not deployed on {network.chain.name} yet.</h1>
+          <p>Select Arc Mainnet to load this live agreement.</p>
+        </section>
+      </main>
+    );
+  }
+
   if (wrongNetwork) {
     return (
       <main className="detail-main site-shell">
         <section className="state-sheet" role="alert">
           <CircleAlert aria-hidden="true" size={28} />
           <p className="eyebrow">Wrong network</p>
-          <h1>Switch to Arc Mainnet to load this live agreement.</h1>
-          <p>Your connected wallet is not currently on chain ID 5042.</p>
+          <h1>Switch to {network.chain.name} to load this live agreement.</h1>
+          <p>Your connected wallet is not currently on chain ID {network.chain.id}.</p>
           <button
             className="button button-primary"
             type="button"
             disabled={switchChain.isPending}
-            onClick={() => void switchChain.switchChainAsync({ chainId: arcMainnet.id })}
+            onClick={() => void switchChain.switchChainAsync({ chainId: network.chain.id })}
           >
-            {switchChain.isPending ? "Switching…" : "Switch to Arc Mainnet"}
+            {switchChain.isPending ? "Switching…" : `Switch to ${network.chain.name}`}
           </button>
         </section>
       </main>
@@ -397,7 +414,7 @@ export function AgreementDetail({ agreementId: rawAgreementId }: { agreementId: 
       <main className="detail-main site-shell" aria-busy="true">
         <div className="auth-loading">
           <span className="loading-mark" aria-hidden="true" />
-          <p>Reading agreement #{agreementId.toString()} from Arc Mainnet…</p>
+          <p>Reading agreement #{agreementId.toString()} from {network.chain.name}…</p>
         </div>
       </main>
     );
@@ -415,7 +432,7 @@ export function AgreementDetail({ agreementId: rawAgreementId }: { agreementId: 
               ? `Agreement #${agreementId.toString()} does not exist on the configured contract.`
               : "The live agreement could not be read."}
           </h1>
-          {!notFound && <p>Arc Mainnet or the configured RPC may be temporarily unavailable.</p>}
+          {!notFound && <p>{network.chain.name} or the configured RPC may be temporarily unavailable.</p>}
           <button className="text-button" type="button" onClick={() => void agreementQuery.refetch()}>
             <RefreshCw aria-hidden="true" size={15} />Retry live read
           </button>
@@ -431,6 +448,7 @@ export function AgreementDetail({ agreementId: rawAgreementId }: { agreementId: 
       </Link>
       <AgreementRecord
         agreement={normalizeAgreement(agreementQuery.data)}
+        network={network}
         onAgreementChanged={async () => {
           await agreementQuery.refetch();
         }}
