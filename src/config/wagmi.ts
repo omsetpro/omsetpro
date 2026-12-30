@@ -1,8 +1,9 @@
 import { createConfig } from "@privy-io/wagmi";
 import { http } from "wagmi";
 import { circleViemMainnetChains } from "@/features/bridge/circle-bridge";
+import { qmsTestnet } from "@/config/qms-testnet";
 
-const supportedChains = circleViemMainnetChains as [
+const supportedChains = [...circleViemMainnetChains, qmsTestnet] as [
   (typeof circleViemMainnetChains)[number],
   ...(typeof circleViemMainnetChains)[number][],
 ];
